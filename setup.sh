@@ -15,6 +15,8 @@
 # set -eEuo pipefail  # Strict mode (recommended)
 set -eEuo pipefail
 
+echo "=== Starting setup script ==="
+
 # Helper function to check if a variable is enabled (yes/true/1)
 is_enabled() {
 	local var="${1}"
