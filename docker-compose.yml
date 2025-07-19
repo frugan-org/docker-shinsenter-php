@@ -1,0 +1,67 @@
+services:
+
+  php:
+    container_name: ${PHP_NAME}
+    build:
+      context: ./${PHP_TAG}
+      args:
+        TAG: ${PHP_TAG}
+    networks:
+      - default
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - 80:80
+      - 443:443
+    volumes:
+      - ${PWD}:/var/www/html
+    environment:
+      APP_ENV: ${APP_ENV}
+      APP_GID: ${GROUP_ID}
+      APP_UID: ${USER_ID}
+      COMPOSER_ALLOW_SUPERUSER: 1
+      COMPOSER_PROCESS_TIMEOUT: ${PHP_COMPOSER_PROCESS_TIMEOUT}
+      CRONTAB_MAILTO: ${PHP_CRONTAB_MAILTO}
+      CRONTAB_TZ: ${PHP_CRONTAB_TZ:-${PHP_TZ}}
+      DEBUG: ${PHP_DEBUG}
+      DISABLE_AUTORUN_COMPOSER_INSTALL: 1
+      DISABLE_AUTORUN_GENERATING_INDEX: 1
+      ENABLE_CRONTAB: ${PHP_ENABLE_CRONTAB}
+      GITHUB_TOKEN: ${GITHUB_TOKEN}
+      PHP_COMPOSER_ARG: ${PHP_COMPOSER_ARG}
+      PHP_COMPOSER_GLOBAL_LIBS: ${PHP_COMPOSER_GLOBAL_LIBS}
+      PHP_COMPOSER_PATHS: ${PHP_COMPOSER_PATHS}
+      PHP_COMPOSER_VERSION: ${PHP_COMPOSER_VERSION}
+      PHP_EXPOSE_PHP: ${PHP_EXPOSE_PHP}
+      PHP_EXTENSIONS: ${PHP_EXTENSIONS}
+      PHP_EXTRA_LOCALES: ${PHP_EXTRA_LOCALES}
+      PHP_IMAGICK_POLICY_RULES: ${PHP_IMAGICK_POLICY_RULES}
+      PHP_OPCACHE_JIT_BUFFER_SIZE: ${PHP_OPCACHE_JIT_BUFFER_SIZE}
+      PHP_SENDMAIL_PATH: ${PHP_SENDMAIL_PATH}
+      PHP_USER_INI_CACHE_TTL: ${PHP_USER_INI_CACHE_TTL}
+      PHP_USER_INI_FILENAME: ${PHP_USER_INI_FILENAME}
+      PHP_WAITFORIT_CONTAINER_NAME: ${PHP_WAITFORIT_CONTAINER_NAME}
+      PHP_WAITFORIT_CONTAINER_PORT: ${PHP_WAITFORIT_CONTAINER_PORT}
+      PHP_WITH_ALL_LOCALES: ${PHP_WITH_ALL_LOCALES}
+      PHP_WP_CLI_ENABLED: ${PHP_WP_CLI_ENABLED}
+      TZ:  ${PHP_TZ} 
+
+  mailpit:
+    container_name: ${MAILPIT_NAME}
+    image: axllent/mailpit:${MAILPIT_TAG:-latest}
+    networks:
+      - default
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - ${MAILPIT_HTTP_PORT}:8025
+      - ${MAILPIT_SMTP_PORT}:1025
+    environment:
+      MP_MAX_MESSAGES: ${MAILPIT_MAX_MESSAGES}
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+
+networks:
+  default:
