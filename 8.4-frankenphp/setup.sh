@@ -29,6 +29,32 @@ is_disabled() {
 	[[ -z "${var}" || "${var,,}" =~ ^(no|false|0)$ ]]
 }
 
+# Helper function to check if user exists and is available
+user_exists() {
+	local username="${1}"
+	if [[ -z "$username" ]]; then
+		return 1
+	fi
+	getent passwd "$username" >/dev/null 2>&1
+}
+
+# Helper function to execute command as specific user with proper error handling
+run_as_user() {
+	local username="${1}"
+	local command="${2}"
+	local user_home="${3:-/home/${username}}"
+
+	if ! user_exists "$username"; then
+		echo "Error: User '$username' does not exist"
+		return 1
+	fi
+
+	# Use su with explicit shell to bypass /sbin/nologin restrictions
+	# This works even when the user has /sbin/nologin or /bin/false as shell
+	# Always set PATH and HOME for consistent environment
+	su -s /bin/bash "$username" -c "HOME=${user_home} PATH=\$PATH ${command}"
+}
+
 # Configure system locales based on environment variables
 # Supports both enabling all locales or specific additional locales
 setup_locales() {
@@ -44,9 +70,7 @@ setup_locales() {
 		# If specific locales are required, install the locales package
 		if is_enabled "${WITH_ALL_LOCALES}" || [[ -n "${EXTRA_LOCALES}" ]]; then
 			echo "Installing locales package for locale support..."
-			apt-get update -qq
-			apt-get install -y --no-install-recommends locales
-			rm -rf /var/lib/apt/lists/*
+			pkg-add locales
 		else
 			echo "No extra locales requested, skipping locale setup"
 			return 0
@@ -114,38 +138,6 @@ enable_locale() {
 	fi
 }
 
-# Wait for dependent containers to be ready using wait-for-it script
-# https://docs.docker.com/compose/startup-order/
-echo "Checking for container dependencies..."
-if [ -n "${PHP_WAITFORIT_CONTAINER_NAME:-}" ] && [ -n "${PHP_WAITFORIT_CONTAINER_PORT:-}" ]; then
-	echo "Waiting for ${PHP_WAITFORIT_CONTAINER_NAME}:${PHP_WAITFORIT_CONTAINER_PORT} to be ready..."
-	#https://git.eeqj.de/external/mailinabox/commit/1d6793d12434a407d47efa7dc276f63227ad29e5
-	if curl https://raw.githubusercontent.com/vishnubob/wait-for-it/master/wait-for-it.sh --output /tmp/wait-for-it.sh -sS --fail >/dev/null 2>&1; then
-		if [ "$(file -b --mime-type '/tmp/wait-for-it.sh')" == "text/x-shellscript" ]; then
-			chmod +x /tmp/wait-for-it.sh
-			echo "Executing wait-for-it script..."
-			/tmp/wait-for-it.sh "${PHP_WAITFORIT_CONTAINER_NAME}":"${PHP_WAITFORIT_CONTAINER_PORT}" -t 0
-			echo "Container dependency check completed"
-		fi
-		rm /tmp/wait-for-it.sh
-	else
-		echo "Warning: Could not download wait-for-it script"
-	fi
-else
-	echo "No container dependencies configured"
-fi
-
-# Set up locales if requested
-#https://github.com/bitnami/bitnami-docker-moodle/pull/123
-#https://github.com/bitnami/bitnami-docker-moodle/blob/master/3/debian-10/rootfs/opt/bitnami/scripts/locales/add-extra-locales.sh
-#https://github.com/bitnami/bitnami-docker-moodle#installing-additional-language-packs
-echo "Processing locale configuration..."
-if is_enabled "${PHP_WITH_ALL_LOCALES:-}" || [[ -n "${PHP_EXTRA_LOCALES:-}" ]]; then
-	setup_locales
-else
-	echo "No locale configuration requested, using system defaults"
-fi
-
 # PHP extensions installation with comma-separated list support
 # Usage: PHP_EXTENSIONS=imagick,mongodb,xdebug
 #https://make.wordpress.org/hosting/handbook/handbook/server-environment/#php-extensions
@@ -166,6 +158,7 @@ install_php_extensions() {
 		"memcached"
 		"mongodb"
 		"pdo_dblib"
+		"xdebug"
 	)
 
 	echo "Allowed extensions: ${allowed_extensions[*]}"
@@ -269,6 +262,38 @@ install_php_extensions() {
 	echo "=== PHP Extensions Installation Complete ==="
 }
 
+# Wait for dependent containers to be ready using wait-for-it script
+# https://docs.docker.com/compose/startup-order/
+echo "Checking for container dependencies..."
+if [ -n "${PHP_WAITFORIT_CONTAINER_NAME:-}" ] && [ -n "${PHP_WAITFORIT_CONTAINER_PORT:-}" ]; then
+	echo "Waiting for ${PHP_WAITFORIT_CONTAINER_NAME}:${PHP_WAITFORIT_CONTAINER_PORT} to be ready..."
+	#https://git.eeqj.de/external/mailinabox/commit/1d6793d12434a407d47efa7dc276f63227ad29e5
+	if curl https://raw.githubusercontent.com/vishnubob/wait-for-it/master/wait-for-it.sh --output /tmp/wait-for-it.sh -sS --fail >/dev/null 2>&1; then
+		if [ "$(file -b --mime-type '/tmp/wait-for-it.sh')" == "text/x-shellscript" ]; then
+			chmod +x /tmp/wait-for-it.sh
+			echo "Executing wait-for-it script..."
+			/tmp/wait-for-it.sh "${PHP_WAITFORIT_CONTAINER_NAME}":"${PHP_WAITFORIT_CONTAINER_PORT}" -t 0
+			echo "✓ Container dependency check completed"
+		fi
+		rm /tmp/wait-for-it.sh
+	else
+		echo "Warning: Could not download wait-for-it script"
+	fi
+else
+	echo "No container dependencies configured"
+fi
+
+# Set up locales if requested
+#https://github.com/bitnami/bitnami-docker-moodle/pull/123
+#https://github.com/bitnami/bitnami-docker-moodle/blob/master/3/debian-10/rootfs/opt/bitnami/scripts/locales/add-extra-locales.sh
+#https://github.com/bitnami/bitnami-docker-moodle#installing-additional-language-packs
+echo "Processing locale configuration..."
+if is_enabled "${PHP_WITH_ALL_LOCALES:-}" || [[ -n "${PHP_EXTRA_LOCALES:-}" ]]; then
+	setup_locales
+else
+	echo "No locale configuration requested, using system defaults"
+fi
+
 # Execute PHP extensions installation
 echo "Starting PHP extensions installation process..."
 install_php_extensions
@@ -302,6 +327,9 @@ else
 	echo "ImageMagick extension not requested, skipping policy configuration"
 fi
 
+echo "Fixing warning 'You are running Composer as \"root\", while \"/.composer\" is owned by \"www-data\"'..."
+chown root:root /.composer
+
 # Install Composer if version is specified
 #https://www.cyberciti.biz/open-source/command-line-hacks/linux-run-command-as-different-user/
 #https://stackoverflow.com/a/43878779/3929620
@@ -326,8 +354,12 @@ fi
 echo "Configuring Composer authentication..."
 if [ -n "${GITHUB_TOKEN:-}" ]; then
 	echo "Setting up GitHub OAuth token for Composer..."
-	composer config -g github-oauth.github.com "${GITHUB_TOKEN}"
-	echo "✓ GitHub token configured for Composer"
+	if composer config -g github-oauth.github.com "${GITHUB_TOKEN}"; then
+		echo "✓ GitHub token configured for Composer"
+	else
+		echo "Warning: Failed to configure GitHub token for Composer"
+		# Don't exit here, continue with the setup
+	fi
 else
 	echo "No GitHub token provided, skipping authentication setup"
 fi
@@ -337,15 +369,21 @@ fi
 #https://github.com/composer/composer/issues/8913
 if [ -n "${PHP_COMPOSER_ARG:-}" ]; then
 	echo "Updating Composer with arguments: ${PHP_COMPOSER_ARG}"
-	composer self-update "${PHP_COMPOSER_ARG}"
-	echo "✓ Composer updated successfully"
+	if composer self-update "${PHP_COMPOSER_ARG}"; then
+		echo "✓ Composer updated successfully"
+	else
+		echo "Warning: Failed to update Composer"
+	fi
 fi
 
 # Install global Composer libraries if specified
 if [[ -n "${PHP_COMPOSER_GLOBAL_LIBS:-}" ]]; then
 	echo "Installing global Composer libraries: ${PHP_COMPOSER_GLOBAL_LIBS}"
-	composer global require "${PHP_COMPOSER_GLOBAL_LIBS//,/ }"
-	echo "✓ Global Composer libraries installed"
+	if composer global require "${PHP_COMPOSER_GLOBAL_LIBS//,/ }"; then
+		echo "✓ Global Composer libraries installed"
+	else
+		echo "Warning: Failed to install global Composer libraries"
+	fi
 fi
 
 # Process Composer dependencies for specified paths
@@ -360,14 +398,24 @@ for path in "${paths[@]}"; do
 		if [ "${APP_ENV:-production}" = "production" ]; then
 			echo "Production environment detected - optimizing for performance"
 			#https://getcomposer.org/doc/articles/autoloader-optimization.md
-			composer update --optimize-autoloader --classmap-authoritative --no-dev --no-interaction
+			if composer update --optimize-autoloader --classmap-authoritative --no-dev --no-interaction; then
+				echo "✓ Production Composer dependencies processed for ${path}"
+			else
+				echo "Warning: Failed to process production Composer dependencies for ${path}"
+			fi
 		else
 			echo "Development environment detected - including dev dependencies"
 			#https://github.com/composer/composer/issues/4892#issuecomment-328511850
-			composer update --optimize-autoloader --no-interaction
-			composer validate --no-check-all # --strict
+			if composer update --optimize-autoloader --no-interaction; then
+				if composer validate --no-check-all; then # --strict
+					echo "✓ Development Composer dependencies processed for ${path}"
+				else
+					echo "Warning: Composer validation failed for ${path}"
+				fi
+			else
+				echo "Warning: Failed to process development Composer dependencies for ${path}"
+			fi
 		fi
-		echo "✓ Composer dependencies processed for ${path}"
 	elif [[ -n "$path" ]]; then
 		echo "Warning: Path ${path} does not exist, skipping"
 	fi
